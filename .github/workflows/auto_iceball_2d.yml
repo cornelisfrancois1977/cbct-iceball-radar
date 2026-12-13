@@ -1,0 +1,41 @@
+name: Auto 2D CBCT Iceball Train & Predict
+
+on:
+  push:
+    paths:
+      - 'data/train/**'
+      - 'data/inbox/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  iceball-2d-pipeline:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install Dependencies
+        run: |
+          pip install -r requirements_2d.txt
+
+      - name: Run Auto-Training & Iceball Margin Detection
+        run: |
+          python src/pipeline_2d.py
+
+      - name: Save Predictions & Updated Model to GitHub
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Iceball Bot"
+          git add models/ predictions/ data/inbox/
+          git diff --quiet && git diff --staged --quiet || git commit -m "Auto-update 2D model & iceball margins [skip ci]"
+          git push
+
