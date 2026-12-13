@@ -255,6 +255,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = IceballUNet2D().to(device)
     weights_path = "models/iceball_2d.pth"
+    count_path = "models/train_count.txt"
 
     def_sys = os.environ.get("CRYO_SYSTEM", "A")
     def_cfg = os.environ.get("NEEDLE_CONFIG", "single")
@@ -266,14 +267,26 @@ def main():
     train_imgs = valid_images("data/train/images")
     train_masks = valid_images("data/train/masks")
 
-    if len(train_imgs) > 0 and len(train_imgs) == len(train_masks):
-        print(f"Training 2D U-Net (Probe + LIR + CCD Guided) on {len(train_imgs)} CBCT slices...")
-        dataset = CBCTSliceDataset(train_imgs, train_masks, augment=True, repeats=25)
+    # Check if training image count changed since last training run
+    prev_count = 0
+    if os.path.exists(count_path):
+        with open(count_path, "r") as f:
+            prev_count = int(f.read().strip() or "0")
+
+    need_retrain = (
+        len(train_imgs) > 0
+        and len(train_imgs) == len(train_masks)
+        and (not os.path.exists(weights_path) or len(train_imgs) != prev_count)
+    )
+
+    if need_retrain:
+        print(f"Training 2D U-Net on {len(train_imgs)} CBCT slices (fast CPU mode)...")
+        dataset = CBCTSliceDataset(train_imgs, train_masks, augment=True, repeats=8)
         loader = DataLoader(dataset, batch_size=min(4, len(dataset)), shuffle=True)
         optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
 
         model.train()
-        for epoch in range(60):
+        for epoch in range(25):
             for x, y in loader:
                 x, y = x.to(device), y.to(device)
                 optimizer.zero_grad()
@@ -282,8 +295,11 @@ def main():
                 optimizer.step()
 
         torch.save(model.state_dict(), weights_path)
+        with open(count_path, "w") as f:
+            f.write(str(len(train_imgs)))
         print("Training finished and weights saved.")
     elif os.path.exists(weights_path):
+        print("No new training images detected -> loading saved model weights instantly.")
         model.load_state_dict(torch.load(weights_path, map_location=device))
 
     inbox_files = [f for f in valid_images("data/inbox") if not os.path.basename(f).startswith("done_")]
@@ -316,11 +332,10 @@ def main():
             c_20c, _ = cv2.findContours(full_20c, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             c_40c, _ = cv2.findContours(full_40c, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
-            cv2.drawContours(overlay, c_0c, -1, (0, 0, 255), 2)     # Rouge : 0°C
-            cv2.drawContours(overlay, c_20c, -1, (0, 255, 255), 2)  # Jaune : -20°C contracté
-            cv2.drawContours(overlay, c_40c, -1, (255, 255, 0), 2)  # Cyan  : -40°C contracté
+            cv2.drawContours(overlay, c_0c, -1, (0, 0, 255), 2)
+            cv2.drawContours(overlay, c_20c, -1, (0, 255, 255), 2)
+            cv2.drawContours(overlay, c_40c, -1, (255, 255, 0), 2)
 
-            # Cartouche dosimétrique LIR + CCD sur l'image de sortie
             status = "ADEQUATE (>=80%)" if dos["kill_prob"] >= 0.80 else "ESCALATE (<80%)"
             cv2.putText(overlay, f"Sys {dos['sys']} ({dos['cfg']}) | {dos['power_pct']}% Pwr | {dos['cycles']}x{int(dos['freeze_min'])}m ({dos['thaw']})", (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1)
             cv2.putText(overlay, f"0C (Red) | -20C LIR:{int(dos['lir20']*100)}% (Yel) | -40C LIR:{int(dos['lir40']*100)}% (Cyn)", (8, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (0, 255, 255), 1)
