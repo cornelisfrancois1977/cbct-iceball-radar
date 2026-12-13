@@ -4,15 +4,30 @@ from PIL import Image
 from google import genai
 from google.genai import types
 
+# Model priority list (3.5 minimum)
+GEMINI_MODELS = ["gemini-3.5-flash", "gemini-3.5-pro"]
+
 def get_client():
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     return genai.Client(api_key=api_key) if api_key else None
 
+def generate_with_fallback(client, contents, temperature=0.1):
+    last_err = None
+    for model_name in GEMINI_MODELS:
+        try:
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(temperature=temperature)
+            )
+        except Exception as e:
+            last_err = e
+    raise last_err
+
 def gemini_locate_iceball_prior(gray_u8):
     """
-    Uses Gemini Vision to locate the cryoprobe / ablation zone bounding box [ymin, xmin, ymax, xmax]
+    Uses Gemini 3.5 Vision to locate the cryoprobe / ablation zone bounding box [ymin, xmin, ymax, xmax]
     (normalized 0-1000) and converts it into a 256x256 Gaussian spatial attention map.
-    Returns None if GEMINI_API_KEY is not set or detection fails.
     """
     client = get_client()
     if client is None:
@@ -24,11 +39,7 @@ def gemini_locate_iceball_prior(gray_u8):
             "(hyperdense bright metal shaft or dark air track) and the surrounding hypoattenuating iceball zone. "
             "Return ONLY a JSON object with key 'box_2d' containing [ymin, xmin, ymax, xmax] scaled 0 to 1000."
         )
-        resp = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=[pil_img, prompt],
-            config=types.GenerateContentConfig(temperature=0.1)
-        )
+        resp = generate_with_fallback(client, [pil_img, prompt], temperature=0.1)
         match = re.search(r"\{.*\}", resp.text, re.DOTALL)
         if not match:
             return None
@@ -43,16 +54,16 @@ def gemini_locate_iceball_prior(gray_u8):
 
         yy, xx = np.ogrid[:256, :256]
         att = np.exp(-(((xx - cx) ** 2) / (2 * sx ** 2) + ((yy - cy) ** 2) / (2 * sy ** 2)))
-        print(f"[Gemini Vision] Located ablation ROI at box={[int(v) for v in box]}")
+        print(f"[Gemini 3.5 Vision] Located ablation ROI at box={[int(v) for v in box]}")
         return att.astype(np.float32)
     except Exception as e:
-        print(f"[Gemini Vision] ROI fallback to physics prior ({e})")
+        print(f"[Gemini 3.5 Vision] ROI fallback to physics prior ({e})")
         return None
 
 def gemini_review_dosimetry(overlay_path, dos_dict, out_txt_path):
     """
     Sends the final isotherm overlay image (0C red, -20C yellow, -40C cyan) and CCD dosimetry
-    parameters to Gemini to generate a structured margin & protocol decision report.
+    parameters to Gemini 3.5 to generate a structured margin & protocol decision report.
     """
     client = get_client()
     if client is None:
@@ -72,13 +83,9 @@ Provide a concise, structured technical note (under 180 words) covering:
 3. Dosimetric assessment based on the LIR contraction and CCD kill probability (whether cycle escalation, power adjustment, or multi-probe overlap is warranted for -20°C vs -40°C targets).
 Include a brief disclaimer that this is research decision-support only."""
 
-        resp = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=[pil_img, prompt],
-            config=types.GenerateContentConfig(temperature=0.2)
-        )
+        resp = generate_with_fallback(client, [pil_img, prompt], temperature=0.2)
         with open(out_txt_path, "w") as f:
             f.write(resp.text.strip() + "\n")
-        print(f"[Gemini Advisor] Saved clinical dosimetry note to {os.path.basename(out_txt_path)}")
+        print(f"[Gemini 3.5 Advisor] Saved clinical dosimetry note to {os.path.basename(out_txt_path)}")
     except Exception as e:
-        print(f"[Gemini Advisor] Skipped review ({e})")
+        print(f"[Gemini 3.5 Advisor] Skipped review ({e})")
