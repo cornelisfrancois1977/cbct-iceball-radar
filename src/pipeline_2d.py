@@ -7,17 +7,13 @@ import cv2
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
+from torchvision.models import resnet18, ResNet18_Weights
 from gemini_cryo_advisor import gemini_locate_iceball_prior, gemini_review_dosimetry
-
 
 # --- 1. LIR + CUMULATIVE COLD DOSIMETRY (CCD) MODEL (Cornelis et al., 2025 & 2026) ---
 def compute_lir_and_ccd(filename, def_sys="A", def_cfg="single", def_pwr=100.0, def_cyc=2, def_thaw="passive", def_min=5.0):
-    """
-    Calcule les isothermes contractés par la puissance (LIR * P), la dose froide cumulée
-    effective (CCD avec amplification inter-cycles gamma=1.41), la probabilité de mort
-    cellulaire en zone marginale (modèle logistique de Vrabel/Cornelis) et le Tier.
-    """
     fn = filename.upper()
     sys_type = "C" if any(k in fn for k in ["SYSC", "NITROGEN", "ICECURE"]) else (
                "B" if any(k in fn for k in ["SYSB", "ENDOCARE", "VARIAN"]) else (
@@ -37,7 +33,6 @@ def compute_lir_and_ccd(filename, def_sys="A", def_cfg="single", def_pwr=100.0, 
     freeze_min = float(m_min.group(1)) if m_min else float(def_min)
     t_per_cycle_sec = freeze_min * 60.0
 
-    # Ratios LIR à 100% de puissance (Cornelis et al., 2025)
     if sys_type == "C":
         lir20_full, lir40_full = 0.806, 0.603
     elif sys_type == "B":
@@ -45,80 +40,59 @@ def compute_lir_and_ccd(filename, def_sys="A", def_cfg="single", def_pwr=100.0, 
     else:
         lir20_full, lir40_full = (0.793, 0.609) if cfg == "cluster" else (0.696, 0.440)
 
-    # Contraction linéaire des isothermes internes sous réduction de puissance (Cornelis et al., 2026, Fig. 2)
     lir20_eff = lir20_full * power_frac
     lir40_eff = lir40_full * power_frac
 
-    # Amplification inter-cycles (gamma = 1.41 en décongélation passive >= 5 min ; 1.0 en active)
     if thaw == "passive":
         amp_mult = 1.0 if cycles <= 1 else (2.41 if cycles == 2 else 3.82)
     else:
         amp_mult = float(cycles)
 
-    # Compensation de puissance (CF = 1 / P) pour le temps de résidence effectif en zone marginale
     cf = 1.0 / power_frac
     t_eff_ccd = (t_per_cycle_sec / cf) * amp_mult
-
-    # Courbe logistique Durée-Létalité : f(t) = 1 / [1 + exp(-0.0538 * (t_eff - 86))]
     cell_death_prob = 1.0 / (1.0 + math.exp(-0.0538 * (t_eff_ccd - 86.0)))
-
-    # Tiers de fiabilité empirique (Table 2)
-    if t_per_cycle_sec <= 180:
-        tier = "T1 (Validated)"
-    elif t_per_cycle_sec <= 360:
-        tier = "T2 (Extrapolated)"
-    else:
-        tier = "T3 (Unvalidated)"
-
+    tier = "T1 (Validated)" if t_per_cycle_sec <= 180 else ("T2 (Extrapolated)" if t_per_cycle_sec <= 360 else "T3 (Unvalidated)")
     sigma_px = float(np.clip(28.0 + (freeze_min * 2.2) + (12.0 if cfg == "cluster" else 0.0), 30.0, 75.0))
+
     return {
         "sys": sys_type, "cfg": cfg, "power_pct": int(power_pct), "cycles": cycles,
         "thaw": thaw, "freeze_min": freeze_min, "lir20": lir20_eff, "lir40": lir40_eff,
         "ccd_sec": t_eff_ccd, "kill_prob": cell_death_prob, "tier": tier, "sigma_px": sigma_px
     }
 
-# --- 2. 2D U-NET ARCHITECTURE (2 Canaux : Image CBCT + Carte de proximité sonde) ---
-class DoubleConv(nn.Module):
-    def __init__(self, in_ch, out_ch):
-        super().__init__()
-        self.conv = nn.Sequential(
-            nn.Conv2d(in_ch, out_ch, 3, padding=1),
-            nn.BatchNorm2d(out_ch),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(out_ch, out_ch, 3, padding=1),
-            nn.BatchNorm2d(out_ch),
-            nn.ReLU(inplace=True)
-        )
-    def forward(self, x):
-        return self.conv(x)
-
-class IceballUNet2D(nn.Module):
+# --- 2. TRANSFER LEARNING U-NET (Encodeur ResNet18 pré-entraîné pour petits datasets) ---
+class PretrainedIceballUNet(nn.Module):
     def __init__(self):
         super().__init__()
-        self.d1 = DoubleConv(2, 32)
-        self.d2 = DoubleConv(32, 64)
-        self.d3 = DoubleConv(64, 128)
-        self.bottleneck = DoubleConv(128, 256)
-        self.pool = nn.MaxPool2d(2)
+        base = resnet18(weights=ResNet18_Weights.DEFAULT)
+        self.enc1 = nn.Sequential(base.conv1, base.bn1, base.relu) # 64, H/2
+        self.pool = base.maxpool
+        self.enc2 = base.layer1 # 64, H/4
+        self.enc3 = base.layer2 # 128, H/8
+        self.enc4 = base.layer3 # 256, H/16
+
         self.up3 = nn.ConvTranspose2d(256, 128, 2, stride=2)
-        self.u3 = DoubleConv(256, 128)
+        self.dec3 = nn.Sequential(nn.Conv2d(256, 128, 3, padding=1), nn.BatchNorm2d(128), nn.ReLU(inplace=True))
         self.up2 = nn.ConvTranspose2d(128, 64, 2, stride=2)
-        self.u2 = DoubleConv(128, 64)
-        self.up1 = nn.ConvTranspose2d(64, 32, 2, stride=2)
-        self.u1 = DoubleConv(64, 32)
-        self.out = nn.Conv2d(32, 1, 1)
+        self.dec2 = nn.Sequential(nn.Conv2d(128, 64, 3, padding=1), nn.BatchNorm2d(64), nn.ReLU(inplace=True))
+        self.up1 = nn.ConvTranspose2d(64, 64, 2, stride=2)
+        self.dec1 = nn.Sequential(nn.Conv2d(128, 32, 3, padding=1), nn.BatchNorm2d(32), nn.ReLU(inplace=True))
+        self.final = nn.Conv2d(32, 1, 1)
 
     def forward(self, x):
-        c1 = self.d1(x)
-        c2 = self.d2(self.pool(c1))
-        c3 = self.d3(self.pool(c2))
-        b = self.bottleneck(self.pool(c3))
-        x = self.u3(torch.cat([self.up3(b), c3], dim=1))
-        x = self.u2(torch.cat([self.up2(x), c2], dim=1))
-        x = self.u1(torch.cat([self.up1(x), c1], dim=1))
-        return torch.sigmoid(self.out(x))
+        # x est (B, 3, 256, 256)
+        e1 = self.enc1(x)
+        e2 = self.enc2(self.pool(e1))
+        e3 = self.enc3(e2)
+        e4 = self.enc4(e3)
 
-# --- 3. DÉTECTION DU TRAJET DE SONDE (TRÈS BLANC OU TRÈS NOIR) ---
+        d3 = self.dec3(torch.cat([self.up3(e4), e3], dim=1))
+        d2 = self.dec2(torch.cat([self.up2(d3), e2], dim=1))
+        d1 = self.dec1(torch.cat([self.up1(d2), e1], dim=1))
+        out = F.interpolate(d1, size=x.shape[2:], mode="bilinear", align_corners=False)
+        return torch.sigmoid(self.final(out))
+
+# --- 3. PRÉTRAITEMENT COHÉRENT (MÊMES 3 CANAUX EN ENTRAÎNEMENT ET EN PRÉDICTION) ---
 def crop_white_borders(gray_img):
     non_white = np.where(gray_img < 245)
     if len(non_white[0]) == 0 or len(non_white[1]) == 0:
@@ -127,42 +101,26 @@ def crop_white_borders(gray_img):
     x1, x2 = non_white[1].min(), non_white[1].max() + 1
     return gray_img[y1:y2, x1:x2], (y1, y2, x1, x2)
 
-def compute_probe_attention_map(gray_256, sigma_px=45.0):
-    h, w = gray_256.shape
-    yy, xx = np.ogrid[:h, :w]
-    center_mask = ((xx - w / 2) ** 2 + (yy - h / 2) ** 2) <= (0.42 * min(h, w)) ** 2
-
-    bright_needle = (gray_256 > 235) & center_mask
-    dark_track = (gray_256 < 20) & center_mask
-
-    probe_candidates = (bright_needle | dark_track).astype(np.uint8)
-    probe_candidates = cv2.morphologyEx(probe_candidates, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
-
-    if np.sum(probe_candidates) > 5:
-        inv_mask = 1 - probe_candidates
-        dist = cv2.distanceTransform(inv_mask, cv2.DIST_L2, 5)
-        att_map = np.exp(-(dist ** 2) / (2 * (sigma_px ** 2)))
-    else:
-        dist_center = np.sqrt((xx - w / 2) ** 2 + (yy - h / 2) ** 2)
-        att_map = np.exp(-(dist_center ** 2) / (2 * ((sigma_px * 1.4) ** 2)))
-
-    return att_map.astype(np.float32)
-
-def prepare_2ch_input(gray_crop, size=256, sigma_px=45.0):
+def build_3ch_input(gray_crop, size=256):
+    """
+    Construit 3 canaux strictement identiques entre train et test :
+    [0] Image CBCT brute normalisée
+    [1] Image CBCT rehaussée par CLAHE (frontière thermique)
+    [2] Image lissée par filtre bilatéral (supprime le bruit speckle CBCT tout en gardant le bord)
+    """
     resized_u8 = cv2.resize(gray_crop, (size, size))
-    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-    enhanced = clahe.apply(resized_u8).astype(np.float32) / 255.0
-    probe_map = compute_probe_attention_map(resized_u8, sigma_px=sigma_px)
-    return np.stack([enhanced, probe_map], axis=0)
+    raw_f = resized_u8.astype(np.float32) / 255.0
+    clahe_f = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(resized_u8).astype(np.float32) / 255.0
+    bilateral_f = cv2.bilateralFilter(resized_u8, 9, 50, 50).astype(np.float32) / 255.0
+    return np.stack([raw_f, clahe_f, bilateral_f], axis=0), resized_u8
 
 def format_mask(mask_gray):
     if np.mean(mask_gray > 127) > 0.5:
         return (mask_gray < 127).astype(np.float32)
     return (mask_gray > 127).astype(np.float32)
 
-# --- 4. DATASET & AUGMENTATION ANATOMIQUE ---
 class CBCTSliceDataset(Dataset):
-    def __init__(self, img_paths, mask_paths, size=256, augment=True, repeats=25):
+    def __init__(self, img_paths, mask_paths, size=256, augment=True, repeats=12):
         self.img_paths = img_paths
         self.mask_paths = mask_paths
         self.size = size
@@ -178,24 +136,23 @@ class CBCTSliceDataset(Dataset):
         mask = cv2.imread(self.mask_paths[real_idx], cv2.IMREAD_GRAYSCALE)
 
         img, _ = crop_white_borders(img)
-        inp_2ch = prepare_2ch_input(img, self.size, sigma_px=48.0)
+        inp_3ch, _ = build_3ch_input(img, self.size)
         mask = cv2.resize(mask, (self.size, self.size), interpolation=cv2.INTER_NEAREST)
         mask = format_mask(mask)
 
         if self.augment:
-            angle = random.uniform(-15, 15)
-            scale = random.uniform(0.9, 1.1)
+            if random.random() > 0.5:
+                inp_3ch = np.flip(inp_3ch, axis=2).copy()
+                mask = np.fliplr(mask).copy()
+            angle = random.uniform(-12, 12)
+            scale = random.uniform(0.92, 1.08)
             M = cv2.getRotationMatrix2D((self.size / 2, self.size / 2), angle, scale)
-            inp_2ch[0] = cv2.warpAffine(inp_2ch[0], M, (self.size, self.size), borderMode=cv2.BORDER_REFLECT)
-            inp_2ch[1] = cv2.warpAffine(inp_2ch[1], M, (self.size, self.size), borderMode=cv2.BORDER_REFLECT)
+            for c in range(3):
+                inp_3ch[c] = cv2.warpAffine(inp_3ch[c], M, (self.size, self.size), borderMode=cv2.BORDER_REFLECT)
             mask = cv2.warpAffine(mask, M, (self.size, self.size), flags=cv2.INTER_NEAREST, borderValue=0)
 
-            alpha = random.uniform(0.85, 1.15)
-            beta = random.uniform(-0.08, 0.08)
-            inp_2ch[0] = np.clip(inp_2ch[0] * alpha + beta, 0.0, 1.0)
-
         return (
-            torch.tensor(inp_2ch, dtype=torch.float32),
+            torch.tensor(inp_3ch, dtype=torch.float32),
             torch.tensor(mask, dtype=torch.float32).unsqueeze(0)
         )
 
@@ -203,50 +160,50 @@ def dice_bce_loss(pred, target):
     bce = nn.BCELoss()(pred, target)
     smooth = 1e-5
     intersection = (pred * target).sum()
-    dice = 1 - (2. * intersection + smooth) / (pred.sum() + target.sum() + smooth)
+    dice = 1.0 - (2.0 * intersection + smooth) / (pred.sum() + target.sum() + smooth)
     return 0.5 * (bce + dice)
 
-# --- 5. EXTRACTION DES ISOTHERMES CONTRACTÉS & DOSIMÉTRIE CCD ---
-def filter_best_iceball_region(prob_map, probe_att_map):
-    weighted_prob = prob_map * (0.4 + 0.6 * probe_att_map)
-    bin_mask = (weighted_prob > 0.35).astype(np.uint8)
-    bin_mask = cv2.morphologyEx(bin_mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(bin_mask)
+def refine_iceball_with_grabcut(gray_256, init_mask_256):
+    """
+    Raffine le contour initial (U-Net + Gemini) avec OpenCV GrabCut sur l'image CBCT
+    débruitée afin d'épouser exactement la frontière hypoatténuante de la boule de glace.
+    """
+    if np.sum(init_mask_256 > 127) < 25:
+        return init_mask_256
+    try:
+        denoised = cv2.bilateralFilter(gray_256, 9, 50, 50)
+        bgr = cv2.cvtColor(denoised, cv2.COLOR_GRAY2BGR)
+        gc_mask = np.full((256, 256), cv2.GC_BGD, dtype=np.uint8)
 
-    if num_labels <= 1:
-        return (bin_mask * 255).astype(np.uint8)
+        dilated = cv2.dilate(init_mask_256, np.ones((15, 15), np.uint8))
+        eroded = cv2.erode(init_mask_256, np.ones((7, 7), np.uint8))
 
-    best_label = 1
-    best_score = -1.0
-    for lbl in range(1, num_labels):
-        if stats[lbl, cv2.CC_STAT_AREA] < 30:
-            continue
-        region_mask = (labels == lbl)
-        score = float(np.sum(probe_att_map[region_mask] * prob_map[region_mask]))
-        if score > best_score:
-            best_score = score
-            best_label = lbl
+        gc_mask[dilated > 127] = cv2.GC_PR_BGD
+        gc_mask[init_mask_256 > 127] = cv2.GC_PR_FGD
+        if np.sum(eroded > 127) > 15:
+            gc_mask[eroded > 127] = cv2.GC_FGD
 
-    return ((labels == best_label).astype(np.uint8)) * 255
+        bgdModel = np.zeros((1, 65), np.float64)
+        fgdModel = np.zeros((1, 65), np.float64)
+        cv2.grabCut(bgr, gc_mask, None, bgdModel, fgdModel, 3, cv2.GC_INIT_WITH_MASK)
+        refined = np.where((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+        refined = cv2.morphologyEx(refined, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        return refined if np.sum(refined > 127) > 25 else init_mask_256
+    except Exception:
+        return init_mask_256
 
 def compute_isotherm_masks(mask_0c_uint8, lir20, lir40):
     bin_0c = (mask_0c_uint8 > 127).astype(np.uint8)
     if np.sum(bin_0c) == 0:
         return np.zeros_like(mask_0c_uint8), np.zeros_like(mask_0c_uint8)
-
     dist_inside = cv2.distanceTransform(bin_0c, cv2.DIST_L2, 5)
     max_r = float(dist_inside.max())
     if max_r <= 2.0:
         return np.zeros_like(mask_0c_uint8), np.zeros_like(mask_0c_uint8)
-
-    thresh_20 = (1.0 - lir20) * max_r
-    thresh_40 = (1.0 - lir40) * max_r
-
-    mask_20c = ((dist_inside >= thresh_20).astype(np.uint8)) * 255
-    mask_40c = ((dist_inside >= thresh_40).astype(np.uint8)) * 255
+    mask_20c = ((dist_inside >= (1.0 - lir20) * max_r).astype(np.uint8)) * 255
+    mask_40c = ((dist_inside >= (1.0 - lir40) * max_r).astype(np.uint8)) * 255
     return mask_20c, mask_40c
 
-# --- 6. AUTO-TRAIN & INFERENCE PIPELINE ---
 def valid_images(folder):
     exts = (".png", ".jpg", ".jpeg")
     return sorted([f for f in glob.glob(os.path.join(folder, "*")) if f.lower().endswith(exts)])
@@ -255,8 +212,8 @@ def main():
     os.makedirs("models", exist_ok=True)
     os.makedirs("predictions", exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = IceballUNet2D().to(device)
-    weights_path = "models/iceball_2d.pth"
+    model = PretrainedIceballUNet().to(device)
+    weights_path = "models/iceball_resnet18.pth"
     count_path = "models/train_count.txt"
 
     def_sys = os.environ.get("CRYO_SYSTEM", "A")
@@ -266,46 +223,52 @@ def main():
     def_thaw = os.environ.get("THAW_TYPE", "passive")
     def_min = float(os.environ.get("FREEZE_MINUTES", "5"))
 
-    train_imgs = valid_images("data/train/images")
-    train_masks = valid_images("data/train/masks")
+    # Appariement par nom de fichier (insensible à la casse et à .jpg/.png)
+    raw_imgs = valid_images("data/train/images")
+    raw_masks = valid_images("data/train/masks")
+    mask_map = {os.path.splitext(os.path.basename(m))[0].lower(): m for m in raw_masks}
 
-    # Check if training image count changed since last training run
-    prev_count = 0
-    if os.path.exists(count_path):
-        with open(count_path, "r") as f:
-            prev_count = int(f.read().strip() or "0")
+    train_imgs, train_masks = [], []
+    for img_p in raw_imgs:
+        stem = os.path.splitext(os.path.basename(img_p))[0].lower()
+        if stem in mask_map:
+            train_imgs.append(img_p)
+            train_masks.append(mask_map[stem])
 
-    need_retrain = (
-        len(train_imgs) > 0
-        and len(train_imgs) == len(train_masks)
-        and (not os.path.exists(weights_path) or len(train_imgs) != prev_count)
-    )
+    print(f"[DATASET] {len(train_imgs)} paires valides trouvées.")
+
+    prev_count = int(open(count_path).read().strip()) if os.path.exists(count_path) else 0
+    need_retrain = len(train_imgs) > 0 and (not os.path.exists(weights_path) or len(train_imgs) != prev_count)
 
     if need_retrain:
-        print(f"Training 2D U-Net on {len(train_imgs)} CBCT slices (fast CPU mode)...")
-        dataset = CBCTSliceDataset(train_imgs, train_masks, augment=True, repeats=8)
+        print(f"Fine-tuning ResNet18 U-Net on {len(train_imgs)} CBCT slices...")
+        dataset = CBCTSliceDataset(train_imgs, train_masks, augment=True, repeats=12)
         loader = DataLoader(dataset, batch_size=min(4, len(dataset)), shuffle=True)
-        optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-4)
 
         model.train()
         for epoch in range(25):
+            ep_loss = 0.0
             for x, y in loader:
                 x, y = x.to(device), y.to(device)
                 optimizer.zero_grad()
                 loss = dice_bce_loss(model(x), y)
                 loss.backward()
                 optimizer.step()
+                ep_loss += loss.item()
+            if (epoch + 1) % 5 == 0 or epoch == 0:
+                print(f"  Epoch {epoch+1}/25 - Loss: {ep_loss/len(loader):.4f}")
 
         torch.save(model.state_dict(), weights_path)
         with open(count_path, "w") as f:
             f.write(str(len(train_imgs)))
         print("Training finished and weights saved.")
     elif os.path.exists(weights_path):
-        print("No new training images detected -> loading saved model weights instantly.")
+        print("Loading saved ResNet18 U-Net weights...")
         model.load_state_dict(torch.load(weights_path, map_location=device))
 
     inbox_files = [f for f in valid_images("data/inbox") if not os.path.basename(f).startswith("done_")]
-    if inbox_files and os.path.exists(weights_path):
+    if inbox_files:
         model.eval()
         for fpath in inbox_files:
             fname = os.path.basename(fpath)
@@ -316,19 +279,26 @@ def main():
             cropped_gray, (y1, y2, x1, x2) = crop_white_borders(gray)
             ch, cw = cropped_gray.shape[:2]
 
-            inp_2ch = prepare_2ch_input(cropped_gray, 256, sigma_px=dos["sigma_px"])
-            gemini_att = gemini_locate_iceball_prior(cv2.resize(cropped_gray, (256, 256)))
-            if gemini_att is not None:
-                inp_2ch[1] = 0.5 * inp_2ch[1] + 0.5 * gemini_att
+            inp_3ch, resized_u8 = build_3ch_input(cropped_gray, 256)
+            gemini_att, gemini_ellipse = gemini_locate_iceball_prior(resized_u8)
 
-            inp_tensor = torch.tensor(inp_2ch, dtype=torch.float32).unsqueeze(0).to(device)
+            unet_prob = np.zeros((256, 256), dtype=np.float32)
+            if os.path.exists(weights_path):
+                with torch.no_grad():
+                    unet_prob = model(torch.tensor(inp_3ch).unsqueeze(0).to(device)).squeeze().cpu().numpy()
 
-            with torch.no_grad():
-                pred = model(inp_tensor).squeeze().cpu().numpy()
+            # Fusion intelligente : U-Net pré-entraîné + localisation Gemini + GrabCut
+            if gemini_att is not None and gemini_ellipse is not None:
+                roi_mask = (gemini_att > 0.25).astype(np.float32)
+                unet_in_roi = (unet_prob * roi_mask > 0.45).astype(np.uint8) * 255
+                # Si le U-Net détecte une zone dans la boîte Gemini, l'utiliser ; sinon partir de l'ellipse Gemini
+                seed_mask = unet_in_roi if np.sum(unet_in_roi > 127) > 40 else gemini_ellipse
+            else:
+                seed_mask = (unet_prob > 0.5).astype(np.uint8) * 255
 
-            clean_256 = filter_best_iceball_region(pred, inp_2ch[1])
+            clean_256 = refine_iceball_with_grabcut(resized_u8, seed_mask)
+
             pred_crop_0c = cv2.resize(clean_256, (cw, ch), interpolation=cv2.INTER_NEAREST)
-
             full_0c = np.zeros(gray.shape[:2], dtype=np.uint8)
             full_0c[y1:y2, x1:x2] = pred_crop_0c
             full_20c, full_40c = compute_isotherm_masks(full_0c, dos["lir20"], dos["lir40"])
@@ -350,11 +320,10 @@ def main():
             cv2.imwrite(f"predictions/margin_{fname}", overlay)
             cv2.imwrite(f"predictions/mask_{fname}", full_0c)
             os.rename(fpath, os.path.join("data/inbox", f"done_{fname}"))
+
             print(f"Processed {fname} -> CCD={int(dos['ccd_sec'])}s, Kill={dos['kill_prob']*100:.1f}% ({status})")
             stem = os.path.splitext(fname)[0]
             gemini_review_dosimetry(f"predictions/margin_{fname}", dos, f"predictions/report_{stem}.txt")
 
-
 if __name__ == "__main__":
     main()
-
