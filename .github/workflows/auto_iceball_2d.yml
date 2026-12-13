@@ -59,7 +59,7 @@ jobs:
         run: |
           pip install -r requirements_2d.txt
 
-      - name: Pull New Images from Google Drive
+      - name: Pull New Images and Corrections from Google Drive
         env:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
@@ -67,6 +67,7 @@ jobs:
           GDRIVE_INBOX_ID: ${{ secrets.GDRIVE_INBOX_ID }}
           GDRIVE_TRAIN_IMG_ID: ${{ secrets.GDRIVE_TRAIN_IMG_ID }}
           GDRIVE_TRAIN_MASK_ID: ${{ secrets.GDRIVE_TRAIN_MASK_ID }}
+          GDRIVE_CORR_ID: ${{ secrets.G_DRIVE_CORR_ID }}
         run: |
           python src/gdrive_sync.py pull
 
