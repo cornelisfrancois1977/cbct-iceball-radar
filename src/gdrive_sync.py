@@ -3,13 +3,13 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload, MediaFileUpload
 
-DRIVE_SCOPE = "https://googleapis.com" + "/auth/drive"
+SCOPES = ["https://googleapis.com"]
+print("Using OAuth scopes:", SCOPES)
 
 creds_dict = json.loads(os.environ["GDRIVE_CREDENTIALS"])
-creds = service_account.Credentials.from_service_account_info(
-    creds_dict, scopes=[DRIVE_SCOPE]
-)
-service = build("drive", "v3", credentials=creds)
+creds = service_account.Credentials.from_service_account_info(creds_dict)
+scoped_creds = creds.with_scopes(SCOPES)
+service = build("drive", "v3", credentials=scoped_creds)
 
 def download_folder(folder_id, local_dir, delete_remote=False):
     os.makedirs(local_dir, exist_ok=True)
