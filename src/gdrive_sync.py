@@ -52,6 +52,7 @@ if __name__ == "__main__":
     if mode == "pull":
         download_folder(os.environ["GDRIVE_TRAIN_IMG_ID"], "data/train/images")
         download_folder(os.environ["GDRIVE_TRAIN_MASK_ID"], "data/train/masks")
-        download_folder(os.environ["GDRIVE_INBOX_ID"], "data/inbox", delete_remote=True)
+        download_folder(os.environ["GDRIVE_INBOX_ID"], "data/inbox", delete_remote=False)
     elif mode == "push":
         upload_predictions("predictions", os.environ["GDRIVE_PRED_ID"])
+
