@@ -3,11 +3,41 @@ name: Auto 2D CBCT Iceball Train & Predict (Google Drive Sync)
 on:
   schedule:
     - cron: '*/15 * * * *'
-  push:
-    paths:
-      - 'data/train/**'
-      - 'data/inbox/**'
   workflow_dispatch:
+    inputs:
+      cryo_system:
+        description: 'Cryo System (A=Boston Argon, B=Endocare Argon, C=IceCure Liquid N2)'
+        required: false
+        default: 'A'
+        type: choice
+        options: [A, B, C]
+      needle_config:
+        description: 'Needle Setup (single or cluster)'
+        required: false
+        default: 'single'
+        type: choice
+        options: [single, cluster]
+      power_percent:
+        description: 'Power Level % (100, 80, 60, 40)'
+        required: false
+        default: '100'
+        type: string
+      num_cycles:
+        description: 'Number of Freeze Cycles (1, 2, 3)'
+        required: false
+        default: '2'
+        type: string
+      thaw_type:
+        description: 'Thaw Type (passive >=5min or active)'
+        required: false
+        default: 'passive'
+        type: choice
+        options: [passive, active]
+      freeze_minutes:
+        description: 'Freeze Duration per Cycle in Minutes (e.g., 5, 10)'
+        required: false
+        default: '5'
+        type: string
 
 permissions:
   contents: write
@@ -40,11 +70,18 @@ jobs:
         run: |
           python src/gdrive_sync.py pull
 
-      - name: Run Auto-Training & Iceball Margin Detection
+      - name: Run Auto-Training & CCD Isotherm Dosimetry
+        env:
+          CRYO_SYSTEM: ${{ github.event.inputs.cryo_system || 'A' }}
+          NEEDLE_CONFIG: ${{ github.event.inputs.needle_config || 'single' }}
+          POWER_PERCENT: ${{ github.event.inputs.power_percent || '100' }}
+          NUM_CYCLES: ${{ github.event.inputs.num_cycles || '2' }}
+          THAW_TYPE: ${{ github.event.inputs.thaw_type || 'passive' }}
+          FREEZE_MINUTES: ${{ github.event.inputs.freeze_minutes || '5' }}
         run: |
           python src/pipeline_2d.py
 
-      - name: Push Predicted Iceball Margins to Google Drive
+      - name: Push Predicted Dosimetry Maps to Google Drive
         env:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
@@ -58,5 +95,6 @@ jobs:
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Iceball Bot"
           git add models/ predictions/ data/
-          git diff --quiet && git diff --staged --quiet || git commit -m "Sync Drive & update iceball margins [skip ci]"
+          git diff --quiet && git diff --staged --quiet || git commit -m "Sync Drive & update CCD isotherm dosimetry [skip ci]"
           git push
+
