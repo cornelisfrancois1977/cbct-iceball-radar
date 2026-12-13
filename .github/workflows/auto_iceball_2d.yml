@@ -31,7 +31,9 @@ jobs:
 
       - name: Pull New Images from Google Drive
         env:
-          GDRIVE_CREDENTIALS: ${{ secrets.GDRIVE_CREDENTIALS }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
           GDRIVE_INBOX_ID: ${{ secrets.GDRIVE_INBOX_ID }}
           GDRIVE_TRAIN_IMG_ID: ${{ secrets.GDRIVE_TRAIN_IMG_ID }}
           GDRIVE_TRAIN_MASK_ID: ${{ secrets.GDRIVE_TRAIN_MASK_ID }}
@@ -44,7 +46,9 @@ jobs:
 
       - name: Push Predicted Iceball Margins to Google Drive
         env:
-          GDRIVE_CREDENTIALS: ${{ secrets.GDRIVE_CREDENTIALS }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
           GDRIVE_PRED_ID: ${{ secrets.GDRIVE_PRED_ID }}
         run: |
           python src/gdrive_sync.py push
