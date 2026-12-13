@@ -3,7 +3,7 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload, MediaFileUpload
 
-SCOPES = ["https://googleapis.com"]
+SCOPES = ["https:/" + "/www.googleapis.com" + "/auth/drive"]
 print("Using OAuth scopes:", SCOPES)
 
 creds_dict = json.loads(os.environ["GDRIVE_CREDENTIALS"])
