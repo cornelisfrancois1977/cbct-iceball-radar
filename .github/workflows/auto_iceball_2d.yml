@@ -1,6 +1,8 @@
-name: Auto 2D CBCT Iceball Train & Predict
+name: Auto 2D CBCT Iceball Train & Predict (Google Drive Sync)
 
 on:
+  schedule:
+    - cron: '*/15 * * * *'
   push:
     paths:
       - 'data/train/**'
@@ -27,15 +29,30 @@ jobs:
         run: |
           pip install -r requirements_2d.txt
 
+      - name: Pull New Images from Google Drive
+        env:
+          GDRIVE_CREDENTIALS: ${{ secrets.GDRIVE_CREDENTIALS }}
+          GDRIVE_INBOX_ID: ${{ secrets.GDRIVE_INBOX_ID }}
+          GDRIVE_TRAIN_IMG_ID: ${{ secrets.GDRIVE_TRAIN_IMG_ID }}
+          GDRIVE_TRAIN_MASK_ID: ${{ secrets.GDRIVE_TRAIN_MASK_ID }}
+        run: |
+          python src/gdrive_sync.py pull
+
       - name: Run Auto-Training & Iceball Margin Detection
         run: |
           python src/pipeline_2d.py
 
-      - name: Save Predictions & Updated Model to GitHub
+      - name: Push Predicted Iceball Margins to Google Drive
+        env:
+          GDRIVE_CREDENTIALS: ${{ secrets.GDRIVE_CREDENTIALS }}
+          GDRIVE_PRED_ID: ${{ secrets.GDRIVE_PRED_ID }}
+        run: |
+          python src/gdrive_sync.py push
+
+      - name: Save Updated Model & State to GitHub
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Iceball Bot"
-          git add models/ predictions/ data/inbox/
-          git diff --quiet && git diff --staged --quiet || git commit -m "Auto-update 2D model & iceball margins [skip ci]"
+          git add models/ predictions/ data/
+          git diff --quiet && git diff --staged --quiet || git commit -m "Sync Drive & update iceball margins [skip ci]"
           git push
-
