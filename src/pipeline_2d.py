@@ -8,6 +8,8 @@ import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
+from gemini_cryo_advisor import gemini_locate_iceball_prior, gemini_review_dosimetry
+
 
 # --- 1. LIR + CUMULATIVE COLD DOSIMETRY (CCD) MODEL (Cornelis et al., 2025 & 2026) ---
 def compute_lir_and_ccd(filename, def_sys="A", def_cfg="single", def_pwr=100.0, def_cyc=2, def_thaw="passive", def_min=5.0):
@@ -315,6 +317,10 @@ def main():
             ch, cw = cropped_gray.shape[:2]
 
             inp_2ch = prepare_2ch_input(cropped_gray, 256, sigma_px=dos["sigma_px"])
+            gemini_att = gemini_locate_iceball_prior(cv2.resize(cropped_gray, (256, 256)))
+            if gemini_att is not None:
+                inp_2ch[1] = 0.5 * inp_2ch[1] + 0.5 * gemini_att
+
             inp_tensor = torch.tensor(inp_2ch, dtype=torch.float32).unsqueeze(0).to(device)
 
             with torch.no_grad():
@@ -345,6 +351,9 @@ def main():
             cv2.imwrite(f"predictions/mask_{fname}", full_0c)
             os.rename(fpath, os.path.join("data/inbox", f"done_{fname}"))
             print(f"Processed {fname} -> CCD={int(dos['ccd_sec'])}s, Kill={dos['kill_prob']*100:.1f}% ({status})")
+            stem = os.path.splitext(fname)[0]
+            gemini_review_dosimetry(f"predictions/margin_{fname}", dos, f"predictions/report_{stem}.txt")
+
 
 if __name__ == "__main__":
     main()
