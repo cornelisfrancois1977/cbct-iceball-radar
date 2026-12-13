@@ -1,5 +1,6 @@
 import os
 import glob
+import random
 import cv2
 import numpy as np
 import torch
@@ -47,22 +48,72 @@ class IceballUNet2D(nn.Module):
         x = self.u1(torch.cat([self.up1(x), c1], dim=1))
         return torch.sigmoid(self.out(x))
 
-# --- 2. DATASET LOADER FOR JPEG/PNG ---
+# --- 2. SMART PREPROCESSING & DATA AUGMENTATION ---
+def get_ct_crop_box(gray_img):
+    """Finds the bounding box of the CT frame if surrounded by white slide borders."""
+    non_white = np.where(gray_img < 245)
+    if len(non_white[0]) == 0 or len(non_white[1]) == 0:
+        return 0, gray_img.shape[0], 0, gray_img.shape[1]
+    y1, y2 = non_white[0].min(), non_white[0].max() + 1
+    x1, x2 = non_white[1].min(), non_white[1].max() + 1
+    return y1, y2, x1, x2
+
+def format_mask(mask_gray):
+    """Ensures target iceball is white (1.0) and background is black (0.0)."""
+    # If more than 50% of the image is white, it's a black-on-white drawing -> invert it
+    if np.mean(mask_gray > 127) > 0.5:
+        binary = (mask_gray < 127).astype(np.float32)
+    else:
+        binary = (mask_gray > 127).astype(np.float32)
+    return binary
+
 class CBCTSliceDataset(Dataset):
-    def __init__(self, img_paths, mask_paths, size=256):
+    def __init__(self, img_paths, mask_paths, size=256, augment=True, repeats=15):
         self.img_paths = img_paths
         self.mask_paths = mask_paths
         self.size = size
+        self.augment = augment
+        # Repeat small datasets per epoch so augmentation creates diverse examples
+        self.repeats = repeats if augment else 1
 
     def __len__(self):
-        return len(self.img_paths)
+        return len(self.img_paths) * self.repeats
 
     def __getitem__(self, idx):
-        img = cv2.imread(self.img_paths[idx], cv2.IMREAD_GRAYSCALE)
-        mask = cv2.imread(self.mask_paths[idx], cv2.IMREAD_GRAYSCALE)
-        img = cv2.resize(img, (self.size, self.size)) / 255.0
-        mask = (cv2.resize(mask, (self.size, self.size)) > 127).astype(np.float32)
-        return torch.tensor(img, dtype=torch.float32).unsqueeze(0), torch.tensor(mask, dtype=torch.float32).unsqueeze(0)
+        real_idx = idx % len(self.img_paths)
+        img = cv2.imread(self.img_paths[real_idx], cv2.IMREAD_GRAYSCALE)
+        mask = cv2.imread(self.mask_paths[real_idx], cv2.IMREAD_GRAYSCALE)
+
+        # Crop out any white slide borders identically on image and mask
+        y1, y2, x1, x2 = get_ct_crop_box(img)
+        img = img[y1:y2, x1:x2]
+        mask = mask[y1:y2, x1:x2]
+
+        img = cv2.resize(img, (self.size, self.size)).astype(np.float32) / 255.0
+        mask = cv2.resize(mask, (self.size, self.size), interpolation=cv2.INTER_NEAREST)
+        mask = format_mask(mask)
+
+        # Data augmentation for small training sets
+        if self.augment:
+            if random.random() > 0.5:
+                img = np.fliplr(img).copy()
+                mask = np.fliplr(mask).copy()
+            if random.random() > 0.5:
+                img = np.flipud(img).copy()
+                mask = np.flipud(mask).copy()
+            k = random.randint(0, 3)
+            if k > 0:
+                img = np.rot90(img, k).copy()
+                mask = np.rot90(mask, k).copy()
+            # Slight random brightness/contrast jitter for CBCT exposure variation
+            alpha = random.uniform(0.9, 1.1)
+            beta = random.uniform(-0.05, 0.05)
+            img = np.clip(img * alpha + beta, 0.0, 1.0)
+
+        return (
+            torch.tensor(img, dtype=torch.float32).unsqueeze(0),
+            torch.tensor(mask, dtype=torch.float32).unsqueeze(0)
+        )
 
 # --- 3. LOSS FUNCTION (Mean of Dice + BCE) ---
 def dice_bce_loss(pred, target):
@@ -92,13 +143,13 @@ def main():
     train_masks = valid_images("data/train/masks")
 
     if len(train_imgs) > 0 and len(train_imgs) == len(train_masks):
-        print(f"Training 2D U-Net on {len(train_imgs)} CBCT slices...")
-        dataset = CBCTSliceDataset(train_imgs, train_masks)
+        print(f"Training 2D U-Net on {len(train_imgs)} CBCT slices (with augmentation)...")
+        dataset = CBCTSliceDataset(train_imgs, train_masks, augment=True, repeats=15)
         loader = DataLoader(dataset, batch_size=min(4, len(dataset)), shuffle=True)
         optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
 
         model.train()
-        for epoch in range(40):
+        for epoch in range(25):
             for x, y in loader:
                 x, y = x.to(device), y.to(device)
                 optimizer.zero_grad()
@@ -116,23 +167,32 @@ def main():
         for fpath in inbox_files:
             fname = os.path.basename(fpath)
             orig = cv2.imread(fpath)
-            h, w = orig.shape[:2]
             gray = cv2.cvtColor(orig, cv2.COLOR_BGR2GRAY)
-            inp = torch.tensor(cv2.resize(gray, (256, 256)) / 255.0, dtype=torch.float32).unsqueeze(0).unsqueeze(0).to(device)
+
+            # Crop white borders if present, run inference, and map back to full image
+            y1, y2, x1, x2 = get_ct_crop_box(gray)
+            cropped_gray = gray[y1:y2, x1:x2]
+            ch, cw = cropped_gray.shape[:2]
+
+            inp = torch.tensor(
+                cv2.resize(cropped_gray, (256, 256)) / 255.0, dtype=torch.float32
+            ).unsqueeze(0).unsqueeze(0).to(device)
 
             with torch.no_grad():
                 pred = model(inp).squeeze().cpu().numpy()
 
-            mask_resized = cv2.resize((pred > 0.5).astype(np.uint8) * 255, (w, h))
-            contours, _ = cv2.findContours(mask_resized, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            pred_crop_mask = cv2.resize((pred > 0.5).astype(np.uint8) * 255, (cw, ch))
+            full_mask = np.zeros(gray.shape[:2], dtype=np.uint8)
+            full_mask[y1:y2, x1:x2] = pred_crop_mask
+
+            contours, _ = cv2.findContours(full_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             overlay = orig.copy()
             cv2.drawContours(overlay, contours, -1, (0, 0, 255), 2)
 
             cv2.imwrite(f"predictions/margin_{fname}", overlay)
-            cv2.imwrite(f"predictions/mask_{fname}", mask_resized)
+            cv2.imwrite(f"predictions/mask_{fname}", full_mask)
             os.rename(fpath, os.path.join("data/inbox", f"done_{fname}"))
             print(f"Processed {fname} -> saved to predictions/")
 
 if __name__ == "__main__":
     main()
-
