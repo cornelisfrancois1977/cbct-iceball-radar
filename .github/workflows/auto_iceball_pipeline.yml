@@ -1,0 +1,41 @@
+name: Auto CBCT Iceball Retrain & Inference
+
+on:
+  push:
+    paths:
+      - 'data/labeled_cbct/**'
+      - 'data/inference_inbox/**'
+  workflow_dispatch: # Allows manual trigger button in GitHub UI
+
+jobs:
+  run-radar-cbct:
+    # Change to 'self-hosted' once you link a GPU runner (Colab/Cloud)
+    runs-on: self-hosted 
+
+    steps:
+      - name: Checkout your repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true # Essential for large .nii.gz CT files and .pth weights
+
+      - name: Clone Official KCD Repository (McGough et al., 2026)
+        run: |
+          if [ ! -d "KCD" ]; then
+            git clone https://github.com
+          fi
+
+      - name: Install Exact Dependencies from Paper
+        run: |
+          pip install -r requirements.txt
+
+      - name: Run CBCT Preprocessing, Auto-Training & Inference
+        run: |
+          python src/pipeline_runner.py
+
+      - name: Commit Updated Weights and Iceball Masks Back to GitHub
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Auto-Trainer"
+          git add models/ predictions/ data/inference_inbox/
+          git diff --quiet && git diff --staged --quiet || git commit -m "Auto-update iceball weights & predictions [skip ci]"
+          git push
