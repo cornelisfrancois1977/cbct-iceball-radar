@@ -3,9 +3,11 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload, MediaFileUpload
 
+DRIVE_SCOPE = "https://googleapis.com" + "/auth/drive"
+
 creds_dict = json.loads(os.environ["GDRIVE_CREDENTIALS"])
 creds = service_account.Credentials.from_service_account_info(
-    creds_dict, scopes=["https://googleapis.com"]
+    creds_dict, scopes=[DRIVE_SCOPE]
 )
 service = build("drive", "v3", credentials=creds)
 
@@ -15,7 +17,9 @@ def download_folder(folder_id, local_dir, delete_remote=False):
         q=f"'{folder_id}' in parents and trashed=false",
         fields="files(id, name)"
     ).execute()
-    for f in results.get("files", []):
+    files = results.get("files", [])
+    print(f"Checked Drive folder {folder_id}: found {len(files)} file(s).")
+    for f in files:
         local_path = os.path.join(local_dir, f["name"])
         if not os.path.exists(local_path):
             request = service.files().get_media(fileId=f["id"])
