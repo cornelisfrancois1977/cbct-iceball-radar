@@ -1,0 +1,12 @@
+**1. Visual Alignment & Probe Placement**
+The needle/probe track artifact is clearly identifiable. The predicted 0°C isotherm demonstrates close spatial agreement with the hypodense iceball front surrounding the target region on CBCT.
+
+**2. Anatomic Risk**
+The 0°C margin extends near adjacent critical head/skull-base structures, including the maxillary bone, skull base, and adjacent mucosal/airway boundaries. Careful thermal monitoring is warranted to avoid unintended freezing of critical neural or vascular elements.
+
+**3. Dosimetric Assessment & Recommendations**
+* **Cumulative Cold Dose (CCD):** 723 s yields a 100.0% predicted marginal kill probability (T2 extrapolated).
+* **LIR Contraction:** Significant volumetric shrinkage occurs at lethal thresholds: -20°C LIR drops to 69.6% and -40°C LIR contracts to 51.4%.
+* **Strategy:** If complete -40°C destruction of the target margin is required, single-probe maximum output (100% power, 2x5 min) is dosimetrically insufficient at the periphery. Transitioning to a multi-probe overlapping configuration is recommended over cycle escalation to restrict collateral thermal extension.
+
+*Disclaimer: Research decision-support output only; requires independent expert clinical verification.*
