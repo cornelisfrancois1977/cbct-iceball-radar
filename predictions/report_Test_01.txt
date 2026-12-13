@@ -1,0 +1,10 @@
+**Technical Note: Dosimetry & Isotherm Analysis**
+
+* **1. Alignment & Trajectory:** Probe trajectory is clearly delineated, centered within the hypoattenuating soft-tissue iceball core. The predicted 0°C freezing front correlates well with the hypodense thermal boundary on CBCT.
+* **2. Anatomical Risk Proximity:** The 0°C boundary abuts adjacent bony structures of the maxilla/pterygoid region and adjacent mucosal margins. Active monitoring is indicated to mitigate risk of collateral thermal injury to adjacent osseous or neurovascular structures.
+* **3. Dosimetric Assessment:**
+  * **Efficacy Metrics:** Cumulative Cold Dose (CCD) of 723 s achieves a predicted marginal kill rate of 100.0% (exceeds ≥80% threshold).
+  * **LIR Decay:** Lethal Isotherm Ratio decreases from 69.6% (-20°C) to 44.0% (-40°C).
+  * **Action Plan:** The single-probe 2×5 min protocol delivers adequate coverage for standard -20°C lethal targets. For recalcitrant tumors requiring full -40°C coverage, multi-probe overlap or trajectory adjustment would be warranted to counteract LIR contraction.
+
+*Disclaimer: For research decision-support only. Not a substitute for clinical judgment.*
