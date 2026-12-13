@@ -1,6 +1,7 @@
 import os
 import re
 import glob
+import hashlib
 import math
 import random
 import cv2
@@ -11,6 +12,7 @@ import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from torchvision.models import resnet18, ResNet18_Weights
 from gemini_cryo_advisor import gemini_locate_iceball_prior, gemini_review_dosimetry
+from corrections import apply_corrections
 
 # --- 1. LIR + CUMULATIVE COLD DOSIMETRY (CCD) MODEL (Cornelis et al., 2025 & 2026) ---
 def compute_lir_and_ccd(filename, def_sys="A", def_cfg="single", def_pwr=100.0, def_cyc=2, def_thaw="passive", def_min=5.0):
@@ -135,7 +137,10 @@ class CBCTSliceDataset(Dataset):
         img = cv2.imread(self.img_paths[real_idx], cv2.IMREAD_GRAYSCALE)
         mask = cv2.imread(self.mask_paths[real_idx], cv2.IMREAD_GRAYSCALE)
 
-        img, _ = crop_white_borders(img)
+        full_shape = img.shape[:2]
+        img, (y1, y2, x1, x2) = crop_white_borders(img)
+        if mask.shape[:2] == full_shape:  # masque dessiné sur l'image complète : même recadrage que l'image
+            mask = mask[y1:y2, x1:x2]
         inp_3ch, _ = build_3ch_input(img, self.size)
         mask = cv2.resize(mask, (self.size, self.size), interpolation=cv2.INTER_NEAREST)
         mask = format_mask(mask)
@@ -208,13 +213,22 @@ def valid_images(folder):
     exts = (".png", ".jpg", ".jpeg")
     return sorted([f for f in glob.glob(os.path.join(folder, "*")) if f.lower().endswith(exts)])
 
+def dataset_signature(img_paths, mask_paths):
+    """Empreinte du contenu des images et masques : change dès qu'un masque est corrigé."""
+    h = hashlib.md5()
+    for p in sorted(list(img_paths) + list(mask_paths)):
+        h.update(os.path.basename(p).encode())
+        with open(p, "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()
+
 def main():
     os.makedirs("models", exist_ok=True)
     os.makedirs("predictions", exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = PretrainedIceballUNet().to(device)
     weights_path = "models/iceball_resnet18.pth"
-    count_path = "models/train_count.txt"
+    count_path = "models/train_signature.txt"
 
     def_sys = os.environ.get("CRYO_SYSTEM", "A")
     def_cfg = os.environ.get("NEEDLE_CONFIG", "single")
@@ -222,6 +236,11 @@ def main():
     def_cyc = int(os.environ.get("NUM_CYCLES", "2"))
     def_thaw = os.environ.get("THAW_TYPE", "passive")
     def_min = float(os.environ.get("FREEZE_MINUTES", "5"))
+
+    # Corrections manuelles (traits rouges dans data/corrections) -> masques d'entraînement
+    n_corr = apply_corrections()
+    if n_corr:
+        print(f"[CORRECTIONS] {n_corr} masque(s) corrigé(s) à partir de data/corrections")
 
     # Appariement par nom de fichier (insensible à la casse et à .jpg/.png)
     raw_imgs = valid_images("data/train/images")
@@ -237,8 +256,9 @@ def main():
 
     print(f"[DATASET] {len(train_imgs)} paires valides trouvées.")
 
-    prev_count = int(open(count_path).read().strip()) if os.path.exists(count_path) else 0
-    need_retrain = len(train_imgs) > 0 and (not os.path.exists(weights_path) or len(train_imgs) != prev_count)
+    signature = dataset_signature(train_imgs, train_masks)
+    prev_sig = open(count_path).read().strip() if os.path.exists(count_path) else ""
+    need_retrain = len(train_imgs) > 0 and (not os.path.exists(weights_path) or signature != prev_sig)
 
     if need_retrain:
         print(f"Fine-tuning ResNet18 U-Net on {len(train_imgs)} CBCT slices...")
@@ -261,7 +281,7 @@ def main():
 
         torch.save(model.state_dict(), weights_path)
         with open(count_path, "w") as f:
-            f.write(str(len(train_imgs)))
+            f.write(signature)
         print("Training finished and weights saved.")
     elif os.path.exists(weights_path):
         print("Loading saved ResNet18 U-Net weights...")
