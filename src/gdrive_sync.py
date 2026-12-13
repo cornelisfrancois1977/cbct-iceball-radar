@@ -1,17 +1,22 @@
-import os, json, sys, glob
-from google.oauth2 import service_account
+import os, sys, glob
+from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload, MediaFileUpload
 
-SCOPES = ["https:/" + "/www.googleapis.com" + "/auth/drive"]
-print("Using OAuth scopes:", SCOPES)
+SCOPE = "".join(["https", "://", "www.", "googleapis", ".com/auth/drive"])
+TOKEN_URI = "".join(["https", "://", "oauth2.", "googleapis", ".com/token"])
 
-creds_dict = json.loads(os.environ["GDRIVE_CREDENTIALS"])
-creds = service_account.Credentials.from_service_account_info(creds_dict)
-scoped_creds = creds.with_scopes(SCOPES)
-service = build("drive", "v3", credentials=scoped_creds)
+creds = Credentials(
+    token=None,
+    refresh_token=os.environ["GDRIVE_REFRESH_TOKEN"],
+    token_uri=TOKEN_URI,
+    client_id=os.environ["GDRIVE_CLIENT_ID"],
+    client_secret=os.environ["GDRIVE_CLIENT_SECRET"],
+    scopes=[SCOPE],
+)
+service = build("drive", "v3", credentials=creds)
 
-def download_folder(folder_id, local_dir, delete_remote=False):
+def download_folder(folder_id, local_dir):
     os.makedirs(local_dir, exist_ok=True)
     results = service.files().list(
         q=f"'{folder_id}' in parents and trashed=false",
@@ -29,8 +34,6 @@ def download_folder(folder_id, local_dir, delete_remote=False):
                 while not done:
                     _, done = downloader.next_chunk()
             print(f"Downloaded {f['name']} from Google Drive.")
-            if delete_remote:
-                service.files().delete(fileId=f["id"]).execute()
 
 def upload_predictions(local_dir, folder_id):
     existing = service.files().list(
@@ -52,7 +55,6 @@ if __name__ == "__main__":
     if mode == "pull":
         download_folder(os.environ["GDRIVE_TRAIN_IMG_ID"], "data/train/images")
         download_folder(os.environ["GDRIVE_TRAIN_MASK_ID"], "data/train/masks")
-        download_folder(os.environ["GDRIVE_INBOX_ID"], "data/inbox", delete_remote=False)
+        download_folder(os.environ["GDRIVE_INBOX_ID"], "data/inbox")
     elif mode == "push":
         upload_predictions("predictions", os.environ["GDRIVE_PRED_ID"])
-
