@@ -280,7 +280,7 @@ def main():
             ch, cw = cropped_gray.shape[:2]
 
             inp_3ch, resized_u8 = build_3ch_input(cropped_gray, 256)
-            gemini_att, gemini_ellipse = gemini_locate_iceball_prior(resized_u8)
+            gemini_att, gemini_seed = gemini_locate_iceball_prior(resized_u8)
 
             unet_prob = np.zeros((256, 256), dtype=np.float32)
             if os.path.exists(weights_path):
@@ -288,11 +288,17 @@ def main():
                     unet_prob = model(torch.tensor(inp_3ch).unsqueeze(0).to(device)).squeeze().cpu().numpy()
 
             # Fusion intelligente : U-Net pré-entraîné + localisation Gemini + GrabCut
-            if gemini_att is not None and gemini_ellipse is not None:
+            if gemini_att is not None:
                 roi_mask = (gemini_att > 0.25).astype(np.float32)
                 unet_in_roi = (unet_prob * roi_mask > 0.45).astype(np.uint8) * 255
-                # Si le U-Net détecte une zone dans la boîte Gemini, l'utiliser ; sinon partir de l'ellipse Gemini
-                seed_mask = unet_in_roi if np.sum(unet_in_roi > 127) > 40 else gemini_ellipse
+                # U-Net dans la ROI Gemini si assez de pixels ; sinon contour polygonal Gemini ;
+                # sinon (boîte seule) U-Net standard
+                if np.sum(unet_in_roi > 127) > 40:
+                    seed_mask = unet_in_roi
+                elif gemini_seed is not None:
+                    seed_mask = gemini_seed
+                else:
+                    seed_mask = (unet_prob > 0.5).astype(np.uint8) * 255
             else:
                 seed_mask = (unet_prob > 0.5).astype(np.uint8) * 255
 
