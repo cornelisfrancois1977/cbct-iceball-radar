@@ -1,12 +1,10 @@
-**1. Visual Alignment & Probe Placement**
-The needle/probe track artifact is clearly identifiable. The predicted 0°C isotherm demonstrates close spatial agreement with the hypodense iceball front surrounding the target region on CBCT.
+**Visual Alignment & Trajectory**
+The red 0°C isotherm demonstrates strong spatial concordance with the hypoattenuating iceball in the right maxilla/masticator space. The high-density applicator shaft and tip are clearly visualized entering along the inferior-lateral margin.
 
-**2. Anatomic Risk**
-The 0°C margin extends near adjacent critical head/skull-base structures, including the maxillary bone, skull base, and adjacent mucosal/airway boundaries. Careful thermal monitoring is warranted to avoid unintended freezing of critical neural or vascular elements.
+**Anatomical Risk Assessment**
+The 0°C freezing front directly abuts the posterior nasal cavity, maxilla, and extends toward the pterygopalatine space/skull base. *Note: A minor red contour segmentation artifact is visible posteriorly within the spinal canal.*
 
-**3. Dosimetric Assessment & Recommendations**
-* **Cumulative Cold Dose (CCD):** 723 s yields a 100.0% predicted marginal kill probability (T2 extrapolated).
-* **LIR Contraction:** Significant volumetric shrinkage occurs at lethal thresholds: -20°C LIR drops to 69.6% and -40°C LIR contracts to 51.4%.
-* **Strategy:** If complete -40°C destruction of the target margin is required, single-probe maximum output (100% power, 2x5 min) is dosimetrically insufficient at the periphery. Transitioning to a multi-probe overlapping configuration is recommended over cycle escalation to restrict collateral thermal extension.
+**Dosimetric Assessment**
+Under the 2×5 min protocol at 100% power, the Cumulative Cold Dose (CCD) of 723 s yields an estimated marginal kill of 100.0% (exceeding the ≥80% adequacy threshold). Thermal LIR contraction restricts the lethal -20°C and -40°C zones to 69.6% and 51.4% of the total freeze volume, respectively. While current parameters are sufficient for standard margins, targeting strict -40°C lethality across broader peripheral tissue would warrant multi-probe overlap or cycle duration escalation.
 
-*Disclaimer: Research decision-support output only; requires independent expert clinical verification.*
+*Disclaimer: Research decision-support system only; requires independent clinical verification.*
