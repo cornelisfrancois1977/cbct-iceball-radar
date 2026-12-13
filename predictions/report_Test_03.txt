@@ -1,0 +1,10 @@
+**Technical Note: Cryoablation Dosimetry Review**
+
+1. **Boundary Alignment:** The predicted 0°C isotherm (red) demonstrates tight visual alignment with the outer margin of the hypoattenuating iceball. Artifact streaks from active/passive needles are visible superiorly and medially.
+2. **Anatomical Risk:** The 0°C margin abuts the anterolateral wall of the vertebral body, maintaining a safe margin from the central spinal canal and neural foramen. 
+3. **Dosimetric Assessment:**
+   * **Target Coverage:** Cumulative Cold Dose (723 s) predicts an adequate marginal kill probability of 100.0% (exceeding the 80% threshold).
+   * **LIR Contraction:** Considerable inward shift is observed for lethal isotherms (-20°C LIR = 69%, -40°C LIR = 51%).
+   * **Recommendation:** The current single-probe 2x5 min protocol provides sufficient coverage if -20°C is the target threshold. If complete tumor destruction requires a -40°C cytotoxic boundary across a larger volume, multi-probe synergy/overlap or additional freeze time is recommended.
+
+*Disclaimer: Research decision-support only; not for direct clinical diagnostic or therapeutic use.*
