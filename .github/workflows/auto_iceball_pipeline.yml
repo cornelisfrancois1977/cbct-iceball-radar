@@ -34,8 +34,13 @@ jobs:
 
       - name: Commit Updated Weights and Iceball Masks Back to GitHub
         run: |
-          git config --local user.email "action@github.com"
+          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --local user.name "GitHub Auto-Trainer"
           git add models/ predictions/ data/inference_inbox/
-          git diff --quiet && git diff --staged --quiet || git commit -m "Auto-update iceball weights & predictions [skip ci]"
-          git push
+          if ! git diff --cached --quiet; then
+            git commit -m "Auto-update iceball weights & predictions [skip ci]"
+            for i in 1 2 3; do
+              git pull --rebase --autostash origin main && git push origin main && exit 0
+              sleep 2
+            done
+          fi
