@@ -1,8 +1,6 @@
 name: Auto 2D CBCT Iceball Train & Predict (Google Drive Sync)
 
 on:
-  schedule:
-    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       cryo_system:
