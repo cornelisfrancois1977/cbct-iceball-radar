@@ -31,7 +31,7 @@ def make_synthetic_cbct(seed=42):
     return img, mask
 
 # Create 2 training pairs
-for i in:
+for i in (1, 2):
     train_img, train_mask = make_synthetic_cbct(seed=10 + i)
     cv2.imwrite(f"data/train/images/synth_case_{i}.png", train_img)
     cv2.imwrite(f"data/train/masks/synth_case_{i}.png", train_mask)
