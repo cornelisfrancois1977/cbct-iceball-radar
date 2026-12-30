@@ -21,7 +21,7 @@ jobs:
       - name: Clone Official KCD Repository (McGough et al., 2026)
         run: |
           if [ ! -d "KCD" ]; then
-            git clone https://github.com
+            git clone https://github.com/McGoughBill/KCD.git
           fi
 
       - name: Install Exact Dependencies from Paper
