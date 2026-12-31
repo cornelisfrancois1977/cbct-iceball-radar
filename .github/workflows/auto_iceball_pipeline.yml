@@ -34,7 +34,7 @@ jobs:
 
       - name: Commit Updated Weights and Iceball Masks Back to GitHub
         run: |
-          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --local user.email "328832473+cornelisfrancois1977@users.noreply.github.com"
           git config --local user.name "GitHub Auto-Trainer"
           git add models/ predictions/ data/inference_inbox/
           if ! git diff --cached --quiet; then

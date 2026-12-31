@@ -94,7 +94,7 @@ jobs:
 
       - name: Save Updated Model & State to GitHub
         run: |
-          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --local user.email "328832473+cornelisfrancois1977@users.noreply.github.com"
           git config --local user.name "GitHub Iceball Bot"
           git add models/ predictions/ data/
           if ! git diff --cached --quiet; then
