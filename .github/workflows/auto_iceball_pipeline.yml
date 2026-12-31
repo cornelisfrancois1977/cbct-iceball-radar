@@ -11,6 +11,7 @@ jobs:
   run-radar-cbct:
     # Change to 'self-hosted' once you link a GPU runner (Colab/Cloud)
     runs-on: self-hosted 
+    timeout-minutes: 30
 
     steps:
       - name: Checkout your repository
@@ -43,4 +44,6 @@ jobs:
               git pull --rebase --autostash origin main && git push origin main && exit 0
               sleep 2
             done
+            echo "::error::Failed to push after 3 attempts"
+            exit 1
           fi
