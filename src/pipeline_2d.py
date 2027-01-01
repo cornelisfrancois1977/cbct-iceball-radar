@@ -11,7 +11,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from torchvision.models import resnet18, ResNet18_Weights
-from gemini_cryo_advisor import gemini_locate_iceball_prior, gemini_review_dosimetry
+try:
+    from gemini_cryo_advisor_multi_llm import gemini_locate_iceball_prior, gemini_review_dosimetry
+except ImportError:
+    from gemini_cryo_advisor import gemini_locate_iceball_prior, gemini_review_dosimetry
 from corrections import apply_corrections
 
 # --- 1. LIR + CUMULATIVE COLD DOSIMETRY (CCD) MODEL (Cornelis et al., 2025 & 2026) ---
