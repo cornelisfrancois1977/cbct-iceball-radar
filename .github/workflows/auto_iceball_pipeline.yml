@@ -7,6 +7,9 @@ on:
       - 'data/inference_inbox/**'
   workflow_dispatch: # Allows manual trigger button in GitHub UI
 
+permissions:
+  contents: write
+
 jobs:
   run-radar-cbct:
     # Change to 'self-hosted' once you link a GPU runner (Colab/Cloud)
